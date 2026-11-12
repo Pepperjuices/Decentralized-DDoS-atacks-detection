@@ -22,6 +22,8 @@
 2. [FastAPI — Загрузка файлов (EN)](https://fastapi.tiangolo.com/tutorial/request-files/)
 3. [Docker — Getting Started with Containers (EN)](https://docs.docker.com/learn/paths/get-started-with-docker-containers/)
 
+### Практика boys and girls
+
 1. [Hyperledger Besu — Developer Quickstart (EN)](https://docs.besu-eth.org/private-networks/tutorials/quickstart/)
 2. [FastAPI — Первые шаги (RU)](https://fastapi.tiangolo.com/ru/tutorial/first-steps/)
 3. [Web3.py — Работа со смарт-контрактами (EN)](https://web3py.readthedocs.io/en/stable/web3.contract.html)
