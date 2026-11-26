@@ -5,6 +5,7 @@ from uuid import uuid4, UUID
 import hashlib
 import json
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ app = FastAPI(
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = BASE_DIR / "data" / "uploads"
+REPORT_DIR = BASE_DIR / "data" / "reports"
 
 MAX_FILE_SIZE = 10*1024*1024
 
@@ -38,6 +40,22 @@ UPLOAD_DIR.mkdir(
     exist_ok=True
 )
 
+REPORT_DIR.mkdir(
+    mode=0o700,
+    parents=True,
+    exist_ok=True
+)
+
+AI_MODE = os.getenv("AI_MODE", "mock")
+
+if AI_MODE == "mock":
+    from server.mock_analyzer import analyze_log
+
+elif AI_MODE == "real":
+    from ai.analyzer import analyze_log
+
+else:
+    raise RuntimeError("Invalid AI_MODE")
 
 
 def calculate_sha256(file_path: Path) -> str:
@@ -54,6 +72,44 @@ def calculate_sha256(file_path: Path) -> str:
             sha256.update(chunk)
 
     return sha256.hexdigest()
+
+def validate_report(report: dict) -> None:
+
+    if not isinstance(report, dict):
+        raise ValueError("Report must be a dictionary")
+
+    if not isinstance(report.get("model"), str):
+        raise ValueError("Invalid model field")
+
+    if not report["model"].strip():
+        raise ValueError("Empty model field")
+
+    total_requests = report.get("total_requests")
+
+    if type(total_requests) is not int or total_requests < 0:
+        raise ValueError("Invalid total_requests field")
+
+    if not isinstance(report.get("suspicious"), bool):
+        raise ValueError("Invalid suspicious field")
+
+    anomalies = report.get("anomalies")
+
+    if not isinstance(anomalies, list):
+        raise ValueError("Invalid anomalies field")
+
+    for anomaly in anomalies:
+
+        if not isinstance(anomaly, dict):
+            raise ValueError("Invalid anomaly")
+
+        for field in ("start", "end", "reason"):
+            if not isinstance(anomaly.get(field), str):
+                raise ValueError(f"Invalid anomaly field: {field}")
+
+        count = anomaly.get("request_count")
+
+        if type(count) is not int or count < 0:
+            raise ValueError("Invalid request_count")
 
 
 @app.get("/")
@@ -107,70 +163,100 @@ def upload_log(file: UploadFile):
         )
 
     #Генерим идентификатор
+    
     file_id = str(uuid4())
-    #Safe name gen
+
     destination = UPLOAD_DIR / f"{file_id}.log"
+    report_path = REPORT_DIR / f"{file_id}.json"
     metadata_path = METADATA_DIR / f"{file_id}.json"
 
-    log_created = False
-    metadata_created = False
+    uploaded_at = datetime.now(timezone.utc).isoformat()
 
+    created_paths = []
 
     try:
-        # Сохраняем оригинальный файл
+        # 1. Save original log
         with destination.open("xb") as output:
-            log_created = True
+            created_paths.append(destination)
             output.write(content)
 
-        # Вычисляем SHA-256 сохранённого файла
+        # 2. Calculate original file hash
         file_hash = calculate_sha256(destination)
 
-        # Формируем метаданные
+        # 3. Call AI analyzer
+        report = analyze_log(str(destination))
+
+        # 4. Validate report structure
+        validate_report(report)
+
+        if (report["model"] == "mock") != (AI_MODE == "mock"):
+            raise ValueError("Analyzer mode mismatch")
+
+        # 5. Check that analyzer did not modify the log
+        if calculate_sha256(destination) != file_hash:
+            raise ValueError("Analyzer modified original log")
+
+        # 6. Save JSON report
+        with report_path.open("x", encoding="utf-8") as output:
+            created_paths.append(report_path)
+
+            json.dump(
+                report,
+                output,
+                indent=4,
+                ensure_ascii=False,
+                allow_nan=False
+            )
+
+        # 7. Calculate report hash
+        report_hash = calculate_sha256(report_path)
+
+        # 8. Create metadata
         metadata = {
             "file_id": file_id,
             "original_filename": original_filename,
             "file_sha256": file_hash,
-            "report_sha256": None,
+            "report_sha256": report_hash,
             "size_bytes": len(content),
-            "uploaded_at": datetime.now(timezone.utc).isoformat(),
+            "uploaded_at": uploaded_at,
+            "analysis_mode": AI_MODE,
             "audit_status": "pending",
             "audit_id": None,
             "transaction_hash": None,
             "block_number": None
         }
 
-        # Сохраняем метаданные на диск
+        # 9. Save metadata
         with metadata_path.open("x", encoding="utf-8") as output:
-            metadata_created = True
+            created_paths.append(metadata_path)
+
             json.dump(
                 metadata,
                 output,
                 indent=4,
-                ensure_ascii=False
+                ensure_ascii=False,
+                allow_nan=False
             )
 
-    except OSError:
-        logger.exception("Failed to save upload")
+    except Exception:
+        logger.exception("Upload processing failed")
 
-        # Удаляем только файлы, созданные этим запросом
-        for path, created in (
-            (destination, log_created),
-            (metadata_path, metadata_created)
-        ):
-            if created:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    logger.exception("Failed to clean up upload")
+        # Roll back files created by this request
+        for path in reversed(created_paths):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Failed to clean up file")
 
         raise HTTPException(
             status_code=500,
-            detail="Failed to save upload"
+            detail="Upload processing failed"
         )
 
     return {
         "status": "uploaded",
-        **metadata
+        **metadata,
+        "report": report
     }
 
 @app.get("/api/storage")
@@ -241,4 +327,28 @@ def verify_local(file_id: UUID):
         "current_sha256": current_hash,
         "blockchain_verified": False
     }
-        
+
+@app.get("/api/metadata/{file_id}")
+def get_metadata(file_id: UUID):
+    metadata_path = METADATA_DIR / f"{file_id}.json"
+    try:
+        with metadata_path.open("r", encoding="utf-8") as file:
+            metadata = json.load(file)
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid metadata")
+        if metadata.get("file_id") != str(file_id):
+            raise ValueError("Metadata ID mismatch")
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=404,
+            detail="Metadata not found"
+        )
+    except (OSError, ValueError):
+        logger.exception("Failed to read metadata")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to read metadata"
+        )
+
+    return metadata
