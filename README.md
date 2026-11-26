@@ -1,29 +1,76 @@
-# Материалы для изучения
+Гайд по docker + Besu
 
-1. [Docker для новичков (Habr)](https://habr.com/ru/articles/804323/)
-2. [Техническое введение в Ethereum (RU)](https://ethereum.org/ru/developers/docs/intro-to-ethereum/)
-3. [NGINX — Configuring Logging (EN)](https://docs.nginx.com/nginx/admin-guide/monitoring/logging/)
+*Шаги 0-2 прописаны в install.sh*
 
-### Blockchain — Участник №1
+0. Удалить неофициальные (не от docker) пакеты
 
-1. [Введение в смарт-контракты Ethereum (RU)](https://ethereum.org/ru/developers/docs/smart-contracts/)
-2. [Hyperledger Besu — Private Networks (EN)](https://docs.besu-eth.org/private-networks)
-3. [Hyperledger Besu — Developer Quickstart (EN)](https://docs.besu-eth.org/private-networks/tutorials/quickstart/)
+	`sudo apt remove $(dpkg --get-selections docker.io docker-compose docker-doc docker-buildx podman-docker containerd runc | cut -f1)`
 
-### AI / ML — Участник №2
 
-1. [NGINX — Configuring Logging (EN)](https://docs.nginx.com/nginx/admin-guide/monitoring/logging/)
-2. [Scikit-learn — Novelty and Outlier Detection (EN)](https://scikit-learn.org/stable/modules/outlier_detection.html)
-3. [Scikit-learn — IsolationForest (EN)](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html)
+1. Устновка оставшихся компонентов 
+    `sudo apt update`
+	`sudo apt install -y nodejs npm curl git`
 
-### Backend / Server — Участник №3
+2. Установка докера и нужных компонентов
 
-1. [FastAPI — Первые шаги (RU)](https://fastapi.tiangolo.com/ru/tutorial/first-steps/)
-2. [FastAPI — Загрузка файлов (EN)](https://fastapi.tiangolo.com/tutorial/request-files/)
-3. [Docker — Getting Started with Containers (EN)](https://docs.docker.com/learn/paths/get-started-with-docker-containers/)
+```
+#Docker's official GPG key:
+sudo apt update
+sudo apt install ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+# Add the repository to Apt sources:
+sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/debian
+Suites: trixie
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
 
-### Практика boys and girls
+sudo apt update
 
-1. [Hyperledger Besu — Developer Quickstart (EN)](https://docs.besu-eth.org/private-networks/tutorials/quickstart/)
-2. [FastAPI — Первые шаги (RU)](https://fastapi.tiangolo.com/ru/tutorial/first-steps/)
-3. [Web3.py — Работа со смарт-контрактами (EN)](https://web3py.readthedocs.io/en/stable/web3.contract.html)
+sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+3. проверка правильности установки (без впн и прокси, докер брезuливый челикс к этому)  
+`sudo docker run hello-world`
+
+4. Настройка прав и запуска
+`sudo systemctl enable --now docker`
+
+Добавление текущего пользователя в группу docker (чтобы постояннол не писать sudo )  
+`sudo groupadd docker`  
+`sudo usermod -aG docker $USER`  
+`newgrp docker`  
+
+Проверка прав (без впн и прокси, докер брезuливый челикс к этому)  
+Установку пройдя на половину, я очутился у besu  
+...  
+#Приватную сеть выключи, всяк сюда входящий  
+#Пакеты не дойдут к тебе иначе  
+
+`docker run hello-world` 
+
+5. Установка BESU
+
+`npx @consensys/besu-dev-quickstart --networkType private --outputPath ./besu-test-network --otel false --chainlens true`
+
+
+6. Запуск блокчейн сети (Садыков и Литвин joined thw Project)  
+`cd besu-test-network`  
+`./run.sh`
+
+C этого момента ваш ноутбук - майнинг ферма
+
+Остановка Besu
+`./stop.sh`
+
+
+
+
+
+
+
+
