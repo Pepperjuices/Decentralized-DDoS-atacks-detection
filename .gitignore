@@ -1,0 +1,23 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Jupyter
+.ipynb_checkpoints/
+Untitled.ipynb
+
+# AI datasets
+ai/datasets/
+
+# Real access logs
+ai/test_logs/real_cdsl.log
+
+# Backup files
+*.bak
+
+# Secrets
+.env
+.env.*
+!.env.example
