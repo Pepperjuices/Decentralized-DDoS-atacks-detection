@@ -46,6 +46,8 @@ REPORT_DIR.mkdir(
     exist_ok=True
 )
 
+###AI SETUP
+
 AI_MODE = os.getenv("AI_MODE", "mock")
 
 if AI_MODE == "mock":
@@ -56,6 +58,31 @@ elif AI_MODE == "real":
 
 else:
     raise RuntimeError("Invalid AI_MODE")
+
+###BLOCKCHAIN SETUP
+
+BLOCKCHAIN_MODE = os.getenv(
+    "BLOCKCHAIN_MODE",
+    "off"
+)
+
+if BLOCKCHAIN_MODE == "mock":
+
+    from server.mock_blockchain import (
+        register_audit,
+        MOCK_SESSION_ID
+    )
+
+elif BLOCKCHAIN_MODE == "off":
+
+    pass
+
+else:
+
+    raise RuntimeError(
+        "Invalid BLOCKCHAIN_MODE"
+    )
+
 
 
 def calculate_sha256(file_path: Path) -> str:
@@ -112,6 +139,42 @@ def validate_report(report: dict) -> None:
             raise ValueError("Invalid request_count")
 
 
+def register_mock_audit(
+    file_hash: str,
+    report_hash: str
+) -> dict | None:
+
+    if BLOCKCHAIN_MODE == "off":
+        return None
+
+    try:
+
+        result = register_audit(
+            file_hash,
+            report_hash
+        )
+
+        return {
+            "status": "simulated_success",
+            "session_id": MOCK_SESSION_ID,
+            **result
+        }
+
+    except Exception:
+
+        logger.exception(
+            "Mock blockchain registration failed"
+        )
+
+        return {
+            "status": "simulated_failed",
+            "session_id": MOCK_SESSION_ID,
+            "audit_id": None,
+            "transaction_hash": None,
+            "block_number": None
+        }
+
+
 @app.get("/")
 def health_check():
     return {"status": "Server is running"}
@@ -120,7 +183,9 @@ def health_check():
 def whata_dog_doin():
     return {"project": "DDoS Log Audit",
             "version": "0.1.0",
-            "component": "backend"
+            "component": "backend",
+            "ai_mode": "real",
+            "blockchain_mode": "mock"
             }
 
 @app.post("/api/upload", status_code=201)
@@ -212,6 +277,12 @@ def upload_log(file: UploadFile):
         # 7. Calculate report hash
         report_hash = calculate_sha256(report_path)
 
+        # Test blockchain registration
+        mock_audit = register_mock_audit(
+            file_hash,
+            report_hash
+        )
+
         # 8. Create metadata
         metadata = {
             "file_id": file_id,
@@ -221,6 +292,10 @@ def upload_log(file: UploadFile):
             "size_bytes": len(content),
             "uploaded_at": uploaded_at,
             "analysis_mode": AI_MODE,
+
+            "blockchain_mode": BLOCKCHAIN_MODE,
+            "mock_audit": mock_audit,
+
             "audit_status": "pending",
             "audit_id": None,
             "transaction_hash": None,
