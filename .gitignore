@@ -1,15 +1,4 @@
-#Python
-.venv/
-__pycache__/
-*.pyc
 
-#Secrets
-.env
-
-#Local AppData
-data/uploads/
-data/reports/
-data/metadata/
 # Python
 .venv/
 venv/
@@ -20,16 +9,28 @@ __pycache__/
 .ipynb_checkpoints/
 Untitled.ipynb
 
-# AI datasets
-ai/datasets/
-
-# Real access logs
-ai/test_logs/real_cdsl.log
-
-# Backup files
-*.bak
-
 # Secrets
 .env
 .env.*
 !.env.example
+
+# Backend storage
+data/uploads/
+data/reports/
+data/metadata/
+
+# AI datasets
+ai/datasets/
+
+# Real access logs
+ai/test_logs/real_cds1.log
+
+# Backup files
+*.bak
+/backups/
+
+# Temporary backend test files
+/tests/empty.log
+/tests/fake.log
+/tests/wrong.txt
+/tests/large.log
