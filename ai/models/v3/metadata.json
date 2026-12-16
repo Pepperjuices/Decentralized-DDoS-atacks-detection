@@ -1,0 +1,26 @@
+{
+    "model": "isolation_forest_v3",
+    "algorithm": "IsolationForest",
+    "features": [
+        "request_count",
+        "unique_ips",
+        "error_rate",
+        "max_requests_per_ip"
+    ],
+    "window_seconds": 10,
+    "training_dataset": "CDSL Website Access Logs",
+    "training_samples": 77386,
+    "training_start": "2023-04-01 15:00:40+00:00",
+    "training_end": "2023-06-07 06:48:40+00:00",
+    "n_estimators": 100,
+    "contamination": 0.01,
+    "random_state": 42,
+    "sklearn_version": "1.9.1",
+    "exported_at": "2026-11-26T18:46:10.185623+00:00",
+    "thresholds": {
+        "standard": 0.0,
+        "high_sensitivity": -0.061111759464721346
+    },
+    "default_mode": "high_sensitivity",
+    "calibration_dataset": "CCE"
+}
