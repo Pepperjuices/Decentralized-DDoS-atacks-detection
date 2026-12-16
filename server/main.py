@@ -164,6 +164,7 @@ def upload_log(file: UploadFile):
 
     #Генерим идентификатор
     
+
     file_id = str(uuid4())
 
     destination = UPLOAD_DIR / f"{file_id}.log"
@@ -258,6 +259,7 @@ def upload_log(file: UploadFile):
         **metadata,
         "report": report
     }
+
 
 @app.get("/api/storage")
 def check_vault():
