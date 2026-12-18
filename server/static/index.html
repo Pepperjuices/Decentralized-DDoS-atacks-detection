@@ -1,117 +1,207 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DDoS Log Audit</title>
-
     <link rel="stylesheet" href="/static/style.css">
-    <script src="/static/app.js" defer></script>
+    <script defer src="/static/app.js"></script>
 </head>
 
 <body>
-
     <main class="container">
 
-        <header>
-            <h1>DDoS Log Audit</h1>
-            <p>Анализ журналов и контроль целостности</p>
-            <pre id="service-info">Получение состояния...</pre>
+        <header class="header">
+            <div>
+                <h1>DDoS Log Audit</h1>
+                <p class="muted">Анализ журналов и контроль целостности</p>
+            </div>
+            <button id="refresh-status" class="secondary" type="button">
+                Обновить состояние
+            </button>
         </header>
 
-        <section>
+        <div class="status-grid">
+            <article class="panel status-card">
+                <span class="muted">Backend</span>
+                <span id="backend-state" class="chip neutral">
+                    Проверяется
+                </span>
+            </article>
+
+            <article class="panel status-card">
+                <span class="muted">AI — режим</span>
+                <span id="ai-state" class="chip neutral">
+                    Неизвестно
+                </span>
+            </article>
+
+            <article class="panel status-card">
+                <span class="muted">Blockchain — режим</span>
+                <span id="chain-state" class="chip neutral">
+                    Неизвестно
+                </span>
+            </article>
+        </div>
+
+        <section class="panel">
             <h2>Загрузка журнала</h2>
 
             <form id="upload-form">
+                <input type="file" id="log-file" accept=".log" hidden>
 
-                <label for="log-file">
-                    Выберите Nginx-журнал
-                </label>
+                <div id="drop-zone" class="drop-zone">
+                    <div class="upload-symbol" aria-hidden="true">↑</div>
+                    <h3>Перетащите файл сюда</h3>
+                    <p class="muted">Nginx .log · до 10 МиБ</p>
 
-                <input
-                    type="file"
-                    id="log-file"
-                    name="file"
-                    accept=".log"
-                    required
-                >
+                    <button id="choose-file" type="button"
+                            class="secondary">
+                        Выбрать файл
+                    </button>
 
-                <p class="muted">
-                    Максимальный размер: 10 МиБ
-                </p>
+                    <p id="selected-file" aria-live="polite">
+                        Файл не выбран
+                    </p>
+                </div>
 
-                <button type="submit">
-                    Загрузить и проанализировать
+                <button id="upload-button" type="submit"
+                        class="primary full" disabled>
+                    Запустить анализ
                 </button>
-
             </form>
-
-            <p id="status" role="status"></p>
         </section>
 
-        <section>
-            <h2>Просмотр сохранённой записи</h2>
+        <section class="panel">
+            <h2>Запись аудита</h2>
 
-            <label for="file-id">
-                UUID журнала
-            </label>
+            <label for="file-id">UUID журнала</label>
 
-            <input
-                type="text"
-                id="file-id"
-                maxlength="36"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-            >
+            <div class="input-row">
+                <input id="file-id" type="text" maxlength="36"
+                       autocomplete="off" spellcheck="false"
+                       placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
 
-            <button type="button" id="load-button">
-                Получить данные
-            </button>
-        </section>
-
-        <section>
-            <h2>AI-отчёт</h2>
-
-            <p id="report-summary">Нет данных</p>
-            <pre id="report-output">Нет данных</pre>
-        </section>
-
-        <section>
-            <h2>Метаданные</h2>
-
-            <pre id="metadata-output">Нет данных</pre>
-        </section>
-
-        <section>
-            <h2>Проверка целостности</h2>
-
-            <div class="actions">
-                <button type="button" id="verify-local">
-                    Локальная проверка
-                </button>
-
-                <button type="button" id="verify-blockchain">
-                    Проверка по Mock Blockchain
+                <button id="copy-id" type="button" class="secondary">
+                    Копировать
                 </button>
             </div>
 
-            <h3>Локальные метаданные</h3>
-            <pre id="local-output">Проверка не выполнена</pre>
+            <button id="load-button" type="button" class="primary">
+                Получить данные
+            </button>
 
-            <h3>Mock Blockchain</h3>
-            <pre id="blockchain-output">Проверка не выполнена</pre>
+            <p id="status" class="message" role="status"></p>
+        </section>
 
-            <p class="warning">
-                Mock Blockchain не обеспечивает настоящего
-                блокчейн-подтверждения.
+        <div class="content-grid">
+            <section class="panel">
+                <div class="panel-heading">
+                    <h2>AI-анализ</h2>
+                    <span id="report-state" class="chip neutral">
+                        Нет данных
+                    </span>
+                </div>
+
+                <div class="metrics">
+                    <div class="metric">
+                        <span class="muted">Запросы</span>
+                        <strong id="total-requests">—</strong>
+                    </div>
+
+                    <div class="metric">
+                        <span class="muted">Аномальные интервалы</span>
+                        <strong id="anomaly-count">—</strong>
+                    </div>
+                </div>
+
+                <p>Модель: <span id="model-name">—</span></p>
+
+                <p id="report-summary" class="muted">
+                    Отчёт ещё не получен.
+                </p>
+
+                <details>
+                    <summary>Полный JSON-отчёт</summary>
+                    <pre id="report-output">Нет данных</pre>
+                </details>
+            </section>
+
+            <section class="panel">
+                <div class="panel-heading">
+                    <h2>Метаданные</h2>
+                    <span id="metadata-state" class="chip neutral">
+                        Нет данных
+                    </span>
+                </div>
+
+                <pre id="metadata-output">Нет данных</pre>
+            </section>
+        </div>
+
+        <section class="panel">
+            <h2>Контроль целостности</h2>
+
+            <div class="content-grid">
+                <article class="verification-card">
+                    <h3>Локальные метаданные</h3>
+
+                    <span id="local-state" class="chip neutral">
+                        Не проверено
+                    </span>
+
+                    <p id="local-summary">
+                        Проверка не выполнялась.
+                    </p>
+
+                    <button id="verify-local" type="button"
+                            class="secondary full">
+                        Проверить локально
+                    </button>
+
+                    <details>
+                        <summary>Хеши и ответ API</summary>
+                        <pre id="local-output">Нет данных</pre>
+                    </details>
+                </article>
+
+                <article class="verification-card">
+                    <h3>Mock Blockchain</h3>
+
+                    <span id="chain-verify-state" class="chip neutral">
+                        Не проверено
+                    </span>
+
+                    <p id="blockchain-summary">
+                        Проверка не выполнялась.
+                    </p>
+
+                    <button id="verify-blockchain" type="button"
+                            class="secondary full">
+                        Проверить по реестру
+                    </button>
+
+                    <details>
+                        <summary>Хеши и ответ API</summary>
+                        <pre id="blockchain-output">Нет данных</pre>
+                    </details>
+                </article>
+            </div>
+
+            <p class="notice">
+                Mock Blockchain — симуляция реестра.
+                Настоящее блокчейн-подтверждение пока недоступно.
             </p>
         </section>
 
-    </main>
+        <section class="panel">
+            <details>
+                <summary>Техническая информация о сервисе</summary>
+                <pre id="service-info">Получение состояния...</pre>
+            </details>
+        </section>
 
+    </main>
 </body>
 </html>

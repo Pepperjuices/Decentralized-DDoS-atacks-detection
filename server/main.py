@@ -342,13 +342,14 @@ def web_interface():
     )
 
 @app.get("/api/info")
-def whata_dog_doin():
-    return {"project": "DDoS Log Audit",
-            "version": "0.1.0",
-            "component": "backend",
-            "ai_mode": "real",
-            "blockchain_mode": "mock"
-            }
+def get_info():
+    return {
+        "project": "DDoS Log Audit",
+        "version": "0.1.0",
+        "component": "backend",
+        "ai_mode": AI_MODE,
+        "blockchain_mode": BLOCKCHAIN_MODE
+    }
 
 @app.post("/api/upload", status_code=201)
 def upload_log(file: UploadFile):
