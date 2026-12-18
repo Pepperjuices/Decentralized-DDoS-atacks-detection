@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>DDoS Log Audit</title>
+
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/app.js" defer></script>
+</head>
+
+<body>
+
+    <main class="container">
+
+        <header>
+            <h1>DDoS Log Audit</h1>
+            <p>Анализ журналов и контроль целостности</p>
+            <pre id="service-info">Получение состояния...</pre>
+        </header>
+
+        <section>
+            <h2>Загрузка журнала</h2>
+
+            <form id="upload-form">
+
+                <label for="log-file">
+                    Выберите Nginx-журнал
+                </label>
+
+                <input
+                    type="file"
+                    id="log-file"
+                    name="file"
+                    accept=".log"
+                    required
+                >
+
+                <p class="muted">
+                    Максимальный размер: 10 МиБ
+                </p>
+
+                <button type="submit">
+                    Загрузить и проанализировать
+                </button>
+
+            </form>
+
+            <p id="status" role="status"></p>
+        </section>
+
+        <section>
+            <h2>Просмотр сохранённой записи</h2>
+
+            <label for="file-id">
+                UUID журнала
+            </label>
+
+            <input
+                type="text"
+                id="file-id"
+                maxlength="36"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            >
+
+            <button type="button" id="load-button">
+                Получить данные
+            </button>
+        </section>
+
+        <section>
+            <h2>AI-отчёт</h2>
+
+            <p id="report-summary">Нет данных</p>
+            <pre id="report-output">Нет данных</pre>
+        </section>
+
+        <section>
+            <h2>Метаданные</h2>
+
+            <pre id="metadata-output">Нет данных</pre>
+        </section>
+
+        <section>
+            <h2>Проверка целостности</h2>
+
+            <div class="actions">
+                <button type="button" id="verify-local">
+                    Локальная проверка
+                </button>
+
+                <button type="button" id="verify-blockchain">
+                    Проверка по Mock Blockchain
+                </button>
+            </div>
+
+            <h3>Локальные метаданные</h3>
+            <pre id="local-output">Проверка не выполнена</pre>
+
+            <h3>Mock Blockchain</h3>
+            <pre id="blockchain-output">Проверка не выполнена</pre>
+
+            <p class="warning">
+                Mock Blockchain не обеспечивает настоящего
+                блокчейн-подтверждения.
+            </p>
+        </section>
+
+    </main>
+
+</body>
+</html>

@@ -6,6 +6,8 @@ import hashlib
 import json
 import logging
 import os
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +20,14 @@ app = FastAPI(
         "max_files": 1,
         "max_fields": 0
     }
+)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+app.mount(
+    "/static",
+    StaticFiles(directory=STATIC_DIR),
+    name="static"
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -323,6 +333,13 @@ def verify_pair(
 @app.get("/")
 def health_check():
     return {"status": "Server is running"}
+
+@app.get("/ui", include_in_schema=False)
+def web_interface():
+    return FileResponse(
+        STATIC_DIR / "index.html",
+        media_type="text/html"
+    )
 
 @app.get("/api/info")
 def whata_dog_doin():
