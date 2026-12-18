@@ -1,27 +1,45 @@
-from fastapi import FastAPI, UploadFile, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from starlette.datastructures import UploadFile
+from starlette.concurrency import run_in_threadpool
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4, UUID
-import hashlib
 import json
 import logging
 import os
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
+from server.storage import (
+    calculate_sha256,
+    read_json_object,
+    validate_reference_hash,
+    verify_pair as verify_stored_pair
+)
+from server.audit_service import (
+    register_audit_for_mode,
+    get_mock_reference
+)
+from server.upload_limits import UploadBodyLimit
+
+from server.storage import (
+    calculate_sha256,
+    read_json_object,
+    validate_reference_hash,
+    verify_pair as verify_stored_pair,
+    write_json_atomic
+)
+
 logger = logging.getLogger(__name__)
 
 
 
-app = FastAPI(
-    title="DDoS Log Audit",
-    max_body_size=11 * 1024 * 1024,
-    form_limits={
-        "max_files": 1,
-        "max_fields": 0
-    }
-)
+app = FastAPI(title="DDoS Log Audit")
 
+app.add_middleware(
+    UploadBodyLimit,
+    max_bytes=11 * 1024 * 1024
+)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app.mount(
@@ -76,40 +94,10 @@ BLOCKCHAIN_MODE = os.getenv(
     "off"
 )
 
-if BLOCKCHAIN_MODE == "mock":
-
-    from server.mock_blockchain import (
-        register_audit,
-        get_audit,
-        MOCK_SESSION_ID
-    )
-
-elif BLOCKCHAIN_MODE == "off":
-
-    pass
-
-else:
-
-    raise RuntimeError(
-        "Invalid BLOCKCHAIN_MODE"
-    )
+if BLOCKCHAIN_MODE not in {"mock", "off"}:
+    raise RuntimeError("Invalid BLOCKCHAIN_MODE")
 
 
-
-def calculate_sha256(file_path: Path) -> str:
-    sha256 = hashlib.sha256()
-
-    with file_path.open("rb") as file:
-
-        while True:
-            chunk = file.read(64 * 1024)
-
-            if not chunk:
-                break
-
-            sha256.update(chunk)
-
-    return sha256.hexdigest()
 
 def validate_report(report: dict) -> None:
 
@@ -149,73 +137,6 @@ def validate_report(report: dict) -> None:
         if type(count) is not int or count < 0:
             raise ValueError("Invalid request_count")
 
-def register_mock_audit(
-    file_hash: str,
-    report_hash: str
-) -> dict | None:
-
-    if BLOCKCHAIN_MODE == "off":
-        return None
-
-    try:
-
-        result = register_audit(
-            file_hash,
-            report_hash
-        )
-
-        return {
-            "status": "simulated_success",
-            "session_id": MOCK_SESSION_ID,
-            **result
-        }
-
-    except Exception:
-
-        logger.exception(
-            "Mock blockchain registration failed"
-        )
-
-        return {
-            "status": "simulated_failed",
-            "session_id": MOCK_SESSION_ID,
-            "audit_id": None,
-            "transaction_hash": None,
-            "block_number": None
-        }
-
-def read_json_object(
-    path: Path,
-    missing_detail: str,
-    missing_status: int = 404
-) -> dict:
-
-    try:
-        with path.open("r", encoding="utf-8") as file:
-            data = json.load(file)
-
-        if not isinstance(data, dict):
-            raise ValueError("Expected JSON object")
-
-        # Reject non-standard numeric values
-        json.dumps(data, allow_nan=False)
-
-    except FileNotFoundError:
-        raise HTTPException(
-            status_code=missing_status,
-            detail=missing_detail
-        )
-
-    except (OSError, ValueError, RecursionError):
-        logger.exception("Failed to read JSON object")
-
-        raise HTTPException(
-            status_code=500,
-            detail="Stored JSON is invalid or unreadable"
-        )
-
-    return data
-
 def load_metadata(
     file_id: UUID,
     missing_status: int = 404
@@ -237,98 +158,19 @@ def load_metadata(
 
     return metadata
 
-def validate_reference_hash(value: str) -> None:
-
-    if (
-        not isinstance(value, str)
-        or len(value) != 64
-        or any(
-            char not in "0123456789abcdef"
-            for char in value
-        )
-    ):
-        raise HTTPException(
-            status_code=500,
-            detail="Invalid reference hash"
-        )
-
-
-def check_file_hash(
-    path: Path,
-    expected_hash: str,
-    missing_detail: str
-) -> tuple[bool, str]:
-
-    validate_reference_hash(expected_hash)
-
-    try:
-        current_hash = calculate_sha256(path)
-
-    except FileNotFoundError:
-        raise HTTPException(
-            status_code=404,
-            detail=missing_detail
-        )
-
-    except OSError:
-        logger.exception("Failed to calculate file hash")
-
-        raise HTTPException(
-            status_code=500,
-            detail="Integrity check unavailable"
-        )
-
-    matches = current_hash == expected_hash
-
-    return matches, current_hash
-
-
 def verify_pair(
     file_id: UUID,
     expected_file_hash: str,
     expected_report_hash: str | None
 ) -> dict:
 
-    log_path = UPLOAD_DIR / f"{file_id}.log"
-    report_path = REPORT_DIR / f"{file_id}.json"
-
-    # Verify original log
-    file_matches, current_file_hash = check_file_hash(
-        log_path,
+    return verify_stored_pair(
+        file_id,
         expected_file_hash,
-        "Log file not found"
+        expected_report_hash,
+        upload_dir=UPLOAD_DIR,
+        report_dir=REPORT_DIR
     )
-
-    # Older uploads may not have a report
-    report_matches = None
-    current_report_hash = None
-
-    if expected_report_hash is not None:
-
-        report_matches, current_report_hash = check_file_hash(
-            report_path,
-            expected_report_hash,
-            "Report file not found"
-        )
-
-    # True only if both hashes match
-    overall_integrity = file_matches and report_matches
-
-    return {
-        "file_id": str(file_id),
-
-        "file_integrity": file_matches,
-        "report_integrity": report_matches,
-        "overall_integrity": overall_integrity,
-
-        "expected_file_sha256": expected_file_hash,
-        "current_file_sha256": current_file_hash,
-
-        "expected_report_sha256": expected_report_hash,
-        "current_report_sha256": current_report_hash
-    }
-
-
 
 @app.get("/")
 def health_check():
@@ -351,8 +193,7 @@ def get_info():
         "blockchain_mode": BLOCKCHAIN_MODE
     }
 
-@app.post("/api/upload", status_code=201)
-def upload_log(file: UploadFile):
+def process_upload(file: UploadFile):
     #Исходное имя (любимое мое, твое имечко)
     original_filename = file.filename or ""
     #Проверяем РАСШИРЕНИЕ ТЕРРИТОРИИ
@@ -440,12 +281,6 @@ def upload_log(file: UploadFile):
         # 7. Calculate report hash
         report_hash = calculate_sha256(report_path)
 
-        # Test blockchain registration
-        mock_audit = register_mock_audit(
-            file_hash,
-            report_hash
-        )
-
         # 8. Create metadata
         metadata = {
             "file_id": file_id,
@@ -457,7 +292,7 @@ def upload_log(file: UploadFile):
             "analysis_mode": AI_MODE,
 
             "blockchain_mode": BLOCKCHAIN_MODE,
-            "mock_audit": mock_audit,
+            "mock_audit": None,
 
             "audit_status": "pending",
             "audit_id": None,
@@ -492,11 +327,102 @@ def upload_log(file: UploadFile):
             detail="Upload processing failed"
         )
 
+    if BLOCKCHAIN_MODE == "mock":
+
+        try:
+
+            updated_metadata = {
+                **metadata,
+                "mock_audit": register_audit_for_mode(
+                    BLOCKCHAIN_MODE,
+                    file_hash,
+                    report_hash
+                )
+            }
+
+            write_json_atomic(
+                metadata_path,
+                updated_metadata
+            )
+
+        except Exception:
+
+            logger.exception(
+                "Unable to save audit result for %s",
+                file_id
+            )
+
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "message": "Local upload saved; audit update unavailable",
+                    "file_id": file_id
+                }
+            )
+
+        metadata = updated_metadata
+
     return {
         "status": "uploaded",
         **metadata,
         "report": report
     }
+
+
+@app.post(
+    "/api/upload",
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {
+                                "type": "string",
+                                "format": "binary"
+                            }
+                        },
+                        "required": ["file"]
+                    }
+                }
+            }
+        }
+    }
+)
+async def upload_log(request: Request):
+
+    content_type = request.headers.get(
+        "content-type",
+        ""
+    ).split(";", 1)[0].strip().lower()
+
+    if content_type != "multipart/form-data":
+        raise HTTPException(
+            status_code=422,
+            detail="Expected multipart/form-data"
+        )
+
+    async with request.form(
+        max_files=1,
+        max_fields=0
+    ) as form:
+
+        file = form.get("file")
+
+        if len(form) != 1 or not isinstance(file, UploadFile):
+            raise HTTPException(
+                status_code=422,
+                detail="Exactly one file is required"
+            )
+
+        return await run_in_threadpool(
+            process_upload,
+            file
+        )
+
 
 @app.get("/api/storage")
 def check_vault():
@@ -570,72 +496,19 @@ def get_report(file_id: UUID):
     return report
 
 
+
 @app.get("/api/verify/{file_id}")
 def verify_audit(file_id: UUID):
 
-    # 1. Check blockchain mode
     if BLOCKCHAIN_MODE != "mock":
         raise HTTPException(
             status_code=503,
             detail="Audit registry is unavailable"
         )
 
-    # 2. Load metadata
     metadata = load_metadata(file_id)
 
-    mock_audit = metadata.get("mock_audit")
-
-    # 3. Check registration
-    if (
-        metadata.get("blockchain_mode") != "mock"
-        or not isinstance(mock_audit, dict)
-        or mock_audit.get("status") != "simulated_success"
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="No successful mock audit registration"
-        )
-
-    # 4. Validate mock session
-    if mock_audit.get("session_id") != MOCK_SESSION_ID:
-        raise HTTPException(
-            status_code=409,
-            detail="Mock audit belongs to another session"
-        )
-
-    # 5. Validate audit ID
-    audit_id = mock_audit.get("audit_id")
-
-    if type(audit_id) is not int or audit_id < 1:
-        raise HTTPException(
-            status_code=500,
-            detail="Invalid mock audit ID"
-        )
-
-    # 6. Retrieve reference hashes
-    try:
-        record = get_audit(audit_id)
-
-    except KeyError:
-        raise HTTPException(
-            status_code=409,
-            detail="Mock audit record not found"
-        )
-
-    except Exception:
-        logger.exception("Audit registry read failed")
-
-        raise HTTPException(
-            status_code=503,
-            detail="Audit registry is unavailable"
-        )
-
-    # 7. Validate registry response
-    if not isinstance(record, dict):
-        raise HTTPException(
-            status_code=500,
-            detail="Invalid audit record"
-        )
+    audit_id, record, session_id = get_mock_reference(metadata)
 
     expected_file_hash = record.get("file_hash")
     expected_report_hash = record.get("report_hash")
@@ -643,19 +516,17 @@ def verify_audit(file_id: UUID):
     validate_reference_hash(expected_file_hash)
     validate_reference_hash(expected_report_hash)
 
-    # 8. Verify local files against registry
     result = verify_pair(
         file_id,
         expected_file_hash,
         expected_report_hash
     )
 
-    # 9. Return explicitly simulated verification
     return {
         **result,
         "verification_source": "mock_registry",
         "blockchain_mode": "mock",
         "mock_audit_id": audit_id,
-        "mock_session_id": MOCK_SESSION_ID,
+        "mock_session_id": session_id,
         "blockchain_verified": False
     }
