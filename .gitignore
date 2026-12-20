@@ -34,3 +34,10 @@ ai/test_logs/real_cds1.log
 /tests/fake.log
 /tests/wrong.txt
 /tests/large.log
+
+# Local runtime: never commit generated validator keys or deployment environment
+/besu-test-network/
+/.venv-*/
+/.pytest_cache/
+/blockchain-mvp/deployment.json
+/blockchain-mvp/demo-result.json

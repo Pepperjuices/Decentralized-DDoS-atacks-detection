@@ -12,6 +12,7 @@ const uploadButton = el("upload-button");
 
 let selectedFile = null;
 let busy = false;
+let activeBlockchainMode = null;
 
 function setChip(id, message, state = "neutral") {
     const element = el(id);
@@ -96,7 +97,16 @@ async function requestJSON(url, options = {}) {
         });
 
         if (!response.ok) {
-            throw new Error(`Сервер вернул HTTP ${response.status}`);
+            const error = new Error(`Сервер вернул HTTP ${response.status}`);
+            try {
+                const payload = await response.json();
+                if (typeof payload?.detail?.file_id === "string") {
+                    error.fileId = validateFileId(payload.detail.file_id);
+                }
+            } catch {
+                // A non-JSON error still keeps the HTTP status.
+            }
+            throw error;
         }
 
         let data;
@@ -321,7 +331,15 @@ async function loadDetails(fileId) {
             }
 
             showJSON("metadata-output", metadata);
-            setChip("metadata-state", "Получены", "good");
+            if (metadata.blockchain_mode === "real") {
+                if (metadata.audit_status === "confirmed") {
+                    setChip("metadata-state", "Аудит зарегистрирован", "good");
+                } else {
+                    setChip("metadata-state", "Аудит не подтверждён", "warn");
+                }
+            } else {
+                setChip("metadata-state", "Получены", "good");
+            }
         });
 
     const reportTask = requestJSON(`/api/report/${safeId}`)
@@ -388,16 +406,27 @@ el("upload-form").addEventListener("submit", event => {
         setStatus("Загрузка и AI-анализ...");
 
         let fileId;
+        let auditStatus = null;
 
         try {
             const result = await requestJSON("/api/upload", {
                 method: "POST",
                 body: formData,
-                timeoutMs: 120000
+                timeoutMs: 240000
             });
 
             fileId = validateFileId(result.file_id);
+            if (result.blockchain_mode === "real") {
+                auditStatus = result.audit_status;
+            }
         } catch (error) {
+            if (error.fileId) {
+                fileIdInput.value = error.fileId;
+                clearSelection();
+                await loadDetails(error.fileId);
+                setStatus("Локальная загрузка сохранена. Статус аудита не подтверждён; не повторяйте загрузку.", "warn");
+                return;
+            }
             throw new Error(
                 `Получение UUID не подтверждено: ${error.message}. ` +
                 `Проверьте backend перед повторной загрузкой.`
@@ -409,7 +438,11 @@ el("upload-form").addEventListener("submit", event => {
 
         const count = await loadDetails(fileId);
 
-        showDetailsStatus(count, true);
+        if (auditStatus && auditStatus !== "confirmed") {
+            setStatus("Журнал сохранён. Аудит не подтверждён; не повторяйте загрузку.", "warn");
+        } else {
+            showDetailsStatus(count, true);
+        }
     });
 });
 
@@ -464,11 +497,21 @@ async function loadServiceInfo() {
 
         showMode("ai-state", info.ai_mode);
         showMode("chain-state", info.blockchain_mode);
+        activeBlockchainMode = info.blockchain_mode;
+        el("chain-title").textContent = info.blockchain_mode === "real"
+            ? "Hyperledger Besu" : info.blockchain_mode === "mock"
+                ? "Mock Blockchain" : "Реестр аудита";
+        el("chain-notice").textContent = info.blockchain_mode === "real"
+            ? "Проверка по подтверждённой транзакции и записи AuditRegistry. Не заменяет проверку подлинности происхождения журнала."
+            : info.blockchain_mode === "mock"
+                ? "Mock Blockchain — симуляция реестра, а не настоящее блокчейн-подтверждение."
+                : "Реестр отключён.";
 
         showJSON("service-info", info);
 
         setStatus("Состояние сервиса обновлено", "good");
     } catch (error) {
+        activeBlockchainMode = null;
         setChip("backend-state", "API недоступен", "bad");
         setChip("ai-state", "Неизвестно", "warn");
         setChip("chain-state", "Неизвестно", "warn");
@@ -492,7 +535,12 @@ function integrityText(value) {
 }
 
 function showVerification(check, result, fileId) {
-    if (result.verification_source !== check.source) {
+    const expectedSource = check === blockchainCheck
+        ? (activeBlockchainMode === "real" ? "besu_registry"
+            : activeBlockchainMode === "mock" ? "mock_registry" : null)
+        : check.source;
+
+    if (!expectedSource || result.verification_source !== expectedSource) {
         throw new Error("Неизвестный источник эталона");
     }
 
@@ -501,7 +549,7 @@ function showVerification(check, result, fileId) {
     }
 
     if (
-        check.source === "mock_registry" &&
+        expectedSource !== "besu_registry" &&
         result.blockchain_verified !== false
     ) {
         throw new Error("Некорректный статус Mock Blockchain");
@@ -516,6 +564,14 @@ function showVerification(check, result, fileId) {
         result.overall_integrity === false ||
         result.file_integrity === false ||
         result.report_integrity === false;
+
+    if (expectedSource === "besu_registry") {
+        if (result.audit_status !== "confirmed" ||
+            typeof result.blockchain_verified !== "boolean" ||
+            result.blockchain_verified !== confirmed) {
+            throw new Error("Некорректное подтверждение Besu");
+        }
+    }
 
     if (violated) {
         setChip(check.state, "Нарушено", "bad");
@@ -543,7 +599,8 @@ async function verify(check) {
         const fileId = validateFileId(fileIdInput.value);
 
         const result = await requestJSON(
-            `/api/${check.endpoint}/${encodeURIComponent(fileId)}`
+            `/api/${check.endpoint}/${encodeURIComponent(fileId)}`,
+            {timeoutMs: 60000}
         );
 
         showVerification(check, result, fileId);

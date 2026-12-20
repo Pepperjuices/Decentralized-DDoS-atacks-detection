@@ -10,15 +10,10 @@ import os
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
-from server.storage import (
-    calculate_sha256,
-    read_json_object,
-    validate_reference_hash,
-    verify_pair as verify_stored_pair
-)
 from server.audit_service import (
     register_audit_for_mode,
-    get_mock_reference
+    get_mock_reference,
+    get_real_reference
 )
 from server.upload_limits import UploadBodyLimit
 
@@ -94,7 +89,7 @@ BLOCKCHAIN_MODE = os.getenv(
     "off"
 )
 
-if BLOCKCHAIN_MODE not in {"mock", "off"}:
+if BLOCKCHAIN_MODE not in {"mock", "off", "real"}:
     raise RuntimeError("Invalid BLOCKCHAIN_MODE")
 
 
@@ -294,10 +289,11 @@ def process_upload(file: UploadFile):
             "blockchain_mode": BLOCKCHAIN_MODE,
             "mock_audit": None,
 
-            "audit_status": "pending",
+            "audit_status": "off" if BLOCKCHAIN_MODE == "off" else "pending",
             "audit_id": None,
             "transaction_hash": None,
-            "block_number": None
+            "block_number": None,
+            "audit_network": None
         }
 
         # 9. Save metadata
@@ -360,6 +356,43 @@ def process_upload(file: UploadFile):
                 }
             )
 
+        metadata = updated_metadata
+
+    elif BLOCKCHAIN_MODE == "real":
+        def remember_transaction(tx_hash, identity):
+            # Persist the signed transaction ID BEFORE submission. A timeout
+            # or crash must not lead to an automatic duplicate transaction.
+            pending = {
+                **metadata,
+                "transaction_hash": tx_hash,
+                "audit_network": identity,
+                "audit_status": "pending",
+            }
+            write_json_atomic(metadata_path, pending)
+            metadata.update(pending)
+
+        result = register_audit_for_mode(
+            "real", file_hash, report_hash, on_prepared=remember_transaction
+        )
+        updated_metadata = {
+            **metadata,
+            "audit_status": result["status"],
+            "audit_id": result.get("audit_id"),
+            "transaction_hash": result.get("transaction_hash") or metadata["transaction_hash"],
+            "block_number": result.get("block_number"),
+            "audit_network": result.get("audit_network") or metadata["audit_network"],
+        }
+        try:
+            write_json_atomic(metadata_path, updated_metadata)
+        except Exception:
+            logger.exception("Unable to save Besu result for %s", file_id)
+            raise HTTPException(
+                500,
+                detail={
+                    "message": "Local upload saved; audit update unavailable",
+                    "file_id": file_id,
+                },
+            )
         metadata = updated_metadata
 
     return {
@@ -500,13 +533,32 @@ def get_report(file_id: UUID):
 @app.get("/api/verify/{file_id}")
 def verify_audit(file_id: UUID):
 
-    if BLOCKCHAIN_MODE != "mock":
+    if BLOCKCHAIN_MODE == "off":
         raise HTTPException(
             status_code=503,
             detail="Audit registry is unavailable"
         )
 
     metadata = load_metadata(file_id)
+
+    if BLOCKCHAIN_MODE == "real":
+        record = get_real_reference(metadata)
+        file_hash = record.get("file_hash")
+        report_hash = record.get("report_hash")
+        validate_reference_hash(file_hash)
+        validate_reference_hash(report_hash)
+        result = verify_pair(file_id, file_hash, report_hash)
+        return {
+            **result,
+            "verification_source": "besu_registry",
+            "blockchain_mode": "real",
+            "audit_status": "confirmed",
+            "audit_id": record["audit_id"],
+            "transaction_hash": record["transaction_hash"],
+            "block_number": record["block_number"],
+            "audit_network": record["audit_network"],
+            "blockchain_verified": result["overall_integrity"] is True,
+        }
 
     audit_id, record, session_id = get_mock_reference(metadata)
 
